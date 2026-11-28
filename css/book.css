@@ -1,0 +1,365 @@
+/* DAYDREAM · 小书：翻页引擎与每一页的排版
+ * 页面里的所有尺寸都按页宽（--pw）等比缩放，所以电脑和手机上版式一致。
+ */
+
+#book {
+  --pw: 520px;
+  --ph: 722px;
+  --thr: 0px;                 /* 右边纸堆的厚度 */
+  --thl: 0px;                 /* 左边纸堆的厚度 */
+  --gap: clamp(12px, calc(50vw - var(--pw) - 44px), 84px);
+  --cloth: #22343e;           /* 书壳：黛青 */
+  --script: "STXingkai", "华文行楷", "Xingkai SC", "FZShuTi", "方正舒体", "KaiTi", "STKaiti", "Kaiti SC", "楷体", var(--serif);
+  --kai: "STKaiti", "华文楷体", "FZXiaoBiaoSong-B05S", "方正楷体", "FZKaiTi", "KaiTi", "Kaiti SC", "楷体", var(--serif);
+  --seal: #b5412c;
+
+  position: fixed;
+  inset: 0;
+  z-index: 32;
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;        /* 合上时整本书不挡鼠标 */
+  transition: opacity .36s ease, visibility 0s linear .36s;
+}
+#book.open { visibility: visible; opacity: 1; pointer-events: auto; transition: opacity .5s ease, visibility 0s; }
+
+/* 书投在桌面上的影子 */
+.bk-ground {
+  position: absolute;
+  left: 50%;
+  top: 48%;
+  width: calc(var(--pw) * 2 + 34px);
+  height: calc(var(--ph) + 34px);
+  transform: translate(-50%, calc(-50% + 16px));
+  border-radius: 8px;
+  box-shadow: 0 34px 80px rgba(30, 15, 2, .6), 0 10px 26px rgba(30, 15, 2, .38);
+  pointer-events: none;
+}
+#book.single .bk-ground { width: calc(var(--pw) + 34px); }
+
+.bk-clip {
+  position: absolute;
+  left: 50%;
+  top: 48%;
+  width: calc(var(--pw) * 2);
+  height: var(--ph);
+  transform: translate(-50%, -50%);
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+#book.single .bk-clip { width: var(--pw); clip-path: inset(-40vh calc(var(--pw) * -1) -40vh 0); }
+
+.bk-stage {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: calc(var(--pw) * 2);
+  height: var(--ph);
+  perspective: 2600px;
+  perspective-origin: 50% 36%;
+  transition: transform .7s cubic-bezier(.2, .8, .2, 1);
+}
+#book.single .bk-stage { left: calc(var(--pw) * -1); perspective-origin: 75% 36%; }
+.bk-inner { position: absolute; inset: 0; transform-style: preserve-3d; }
+
+/* 书壳、纸堆厚度、页面 */
+.bk-board {
+  position: absolute;
+  top: -4px;
+  width: calc(var(--pw) + 8px);
+  height: calc(var(--ph) + 8px);
+  border-radius: 3px;
+  background: var(--cloth);
+  transform: translateZ(-8px);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .35), inset 0 0 0 1px rgba(255, 255, 255, .07);
+}
+.bk-board.board-l { left: -4px; }
+.bk-board.board-r { left: calc(var(--pw) - 4px); }
+
+.bk-edges {
+  position: absolute;
+  top: 0;
+  width: var(--pw);
+  height: var(--ph);
+  transform: translate3d(var(--tx), var(--ty), -3px);
+  background: repeating-linear-gradient(135deg, #f4ead5 0 1px, #ddcfb1 1px 2px);
+}
+.bk-edges.edges-l { left: 0; --tx: calc(var(--thl) * -1); --ty: var(--thl); }       /* 左页所在的位置，再向左下错开一点露出厚度 */
+.bk-edges.edges-r { left: var(--pw); --tx: var(--thr); --ty: var(--thr); }
+
+.bk-page {
+  position: absolute;
+  top: 0;
+  width: var(--pw);
+  height: var(--ph);
+  background: #fbf6ea;
+  transform: translateZ(-1px);
+}
+.bk-page.face-l { left: 0; }
+.bk-page.face-u { left: var(--pw); }
+.bk-page.face-top { left: var(--pw); transform: translateZ(-.6px); }
+/* 右下角一点翘起的阴影：提示这一页可以翻 */
+.bk-page.face-top::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 15%;
+  height: 9%;
+  background: linear-gradient(315deg, rgba(60, 34, 8, .26), rgba(60, 34, 8, 0) 62%);
+  pointer-events: none;
+}
+
+/* 书脊阴影（固定）和翻页时投下的影子（随角度变化） */
+.bk-over, .bk-cast {
+  position: absolute;
+  top: 0;
+  width: var(--pw);
+  height: var(--ph);
+  pointer-events: none;
+}
+.bk-over { transform: translateZ(-.4px); background: linear-gradient(90deg, rgba(80, 52, 18, .30), rgba(80, 52, 18, .12) 5%, rgba(80, 52, 18, 0) 15%); }
+.bk-over.over-l { left: 0; background: linear-gradient(270deg, rgba(80, 52, 18, .30), rgba(80, 52, 18, .12) 5%, rgba(80, 52, 18, 0) 15%); }
+.bk-over.over-r { left: var(--pw); }
+.bk-cast { transform: translateZ(-.3px); opacity: 0; }
+.bk-cast.cast-l { left: 0; background: linear-gradient(270deg, rgba(28, 15, 3, .75), rgba(28, 15, 3, 0) 62%); }
+.bk-cast.cast-r { left: var(--pw); background: linear-gradient(90deg, rgba(28, 15, 3, .75), rgba(28, 15, 3, 0) 62%); }
+
+/* 正在翻的那张纸：N 条竖条首尾相接，每条绕自己的左边转 */
+.bk-flip {
+  position: absolute;
+  left: var(--pw);
+  top: 0;
+  width: 0;
+  height: var(--ph);
+  transform-style: preserve-3d;
+  pointer-events: none;
+}
+.strip {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: var(--ph);
+  transform-origin: 0 50%;
+  transform-style: preserve-3d;
+  will-change: transform;
+}
+/* 每一面的“小窗口”：只有一条宽，里面放整页内容并平移到位（见 book.js 的 piece） */
+.win {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 100%;
+  overflow: hidden;
+}
+/* 正反面哪一面可见由 book.js 按每条的角度切换；背面窗口自身不做 3D 旋转（里面的页面已经预先镜像） */
+.pgc { position: absolute; top: 0; left: 0; width: var(--pw); height: var(--ph); transform-origin: 0 0; }
+.pgc .sp { position: absolute; inset: 0; pointer-events: none; }
+.win.front .sp { background: linear-gradient(90deg, rgba(80, 52, 18, .30), rgba(80, 52, 18, .12) 5%, rgba(80, 52, 18, 0) 15%); }
+.win.back .sp { background: linear-gradient(270deg, rgba(80, 52, 18, .30), rgba(80, 52, 18, .12) 5%, rgba(80, 52, 18, 0) 15%); }
+.win .sh { position: absolute; left: 0; top: 0; height: 100%; background: #2a190b; opacity: 0; pointer-events: none; }
+.pg.ghost { background: #fbf6ea; }
+.pg.ghost .pg { opacity: .22; }
+
+/* 书外面的按钮 */
+.bk-close { position: absolute; right: 22px; top: 20px; z-index: 3; }
+.bk-close .close {
+  position: static;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border: 1px solid rgba(255, 246, 226, .32);
+  border-radius: 50%;
+  background: rgba(62, 42, 20, .34);
+  color: #fff6e3;
+  font: 26px/1 var(--sans);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition: background .3s ease, transform .3s ease;
+}
+.bk-close .close:hover, .bk-close .close:focus-visible { background: rgba(62, 42, 20, .62); transform: rotate(90deg); outline: none; }
+.bk-nav {
+  position: absolute;
+  top: 48%;
+  z-index: 3;
+  width: 44px;
+  height: 44px;
+  padding: 0 0 4px;
+  border: 1px solid rgba(255, 246, 226, .34);
+  border-radius: 50%;
+  background: rgba(62, 42, 20, .36);
+  color: #fff6e3;
+  font: 30px/1 Georgia, "Times New Roman", serif;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition: background .3s ease, transform .3s ease, opacity .3s ease;
+  opacity: .84;
+}
+.bk-nav.bk-prev { left: calc(50% - var(--pw) - var(--gap)); }
+.bk-nav.bk-next { right: calc(50% - var(--pw) - var(--gap)); }
+/* 单页模式：两个按钮放在书的下方，中间显示页码 */
+#book.single .bk-nav { top: auto; bottom: max(58px, env(safe-area-inset-bottom)); }
+#book.single .bk-nav.bk-prev { left: calc(50% - 104px); right: auto; }
+#book.single .bk-nav.bk-next { right: calc(50% - 104px); left: auto; }
+.bk-count { display: none; }
+#book.single .bk-count {
+  display: block;
+  position: absolute;
+  left: 50%;
+  bottom: calc(max(58px, env(safe-area-inset-bottom)) + 14px);
+  transform: translateX(-50%);
+  margin: 0;
+  color: #fff6e3;
+  font: 13px/1 Georgia, "Times New Roman", serif;
+  letter-spacing: .22em;
+  text-shadow: 0 1px 10px rgba(60, 36, 10, .6);
+  pointer-events: none;
+}
+.bk-nav:hover, .bk-nav:focus-visible { background: rgba(62, 42, 20, .64); opacity: 1; transform: scale(1.08); outline: none; }
+.bk-nav[disabled] { opacity: 0; pointer-events: none; transform: scale(.7); }
+
+/* ================================================================ 每一页 */
+.pg {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: #fbf6ea;
+  color: #2f2a26;
+  font-size: calc(var(--pw) * .0246);
+  font-family: var(--serif);
+  line-height: 1.9;
+}
+.pg img { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* 纸纹 */
+.pg::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: .6;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .5  0 0 0 0 .38  0 0 0 0 .22  0 0 0 .13 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+}
+.pg.cover { background: var(--cloth); color: #e9d7ae; }
+.pg.cover::after { opacity: .4; }
+
+.pad { position:absolute; inset:0; padding: 9% 9.5% 8.5%; }
+/* 注意：百分比的内边距是按页宽算的，而书页是竖的，所以这里直接按页高算 */
+.pad.band { padding-top: calc(var(--ph) * .455); }      /* 正文从照片下面开始，编号和标题不压在照片上 */
+
+/* 文字零件 */
+.kicker { margin: 0; font: italic .8em/1.5 Georgia, "Times New Roman", serif; letter-spacing: .26em; text-transform: uppercase; color: #a46f3b; }
+.kicker.light { color: #f3d9a9; }
+.script { margin: .14em 0 .3em; font: 400 2.7em/1.2 var(--script); letter-spacing: .08em; color: #241f1b; }
+.script.sm { font-size: 2.3em; }
+.script.big { font-size: 3.3em; line-height: 1.28; }
+.script.light { color: #fffaf0; text-shadow: 0 .05em .4em rgba(0, 0, 0, .5); }
+.tx p { margin: 0 0 .7em; font-size: 1.22em; line-height: 1.95; text-align: justify; color: #3b342d; }
+.tx.small p { font-size: 1.1em; line-height: 1.85; margin-bottom: .5em; }
+.seal {
+  display: inline-block;
+  writing-mode: vertical-rl;
+  padding: .5em .3em .56em;
+  border-radius: .22em;
+  background: var(--seal);
+  color: #fff2df;
+  font: 1em/1.5 var(--kai);
+  letter-spacing: .1em;
+  box-shadow: inset 0 0 0 .14em var(--seal), inset 0 0 0 .22em rgba(255, 240, 220, .55), 0 .1em .3em rgba(80, 20, 0, .3);
+}
+
+/* 封面 */
+.pg.cover .cphoto { position:absolute; left: 8.5%; right: 8.5%; top: 8.5%; height: 50%; overflow:hidden; box-shadow: 0 1.2em 2.8em rgba(0, 0, 0, .55); }
+.pg.cover .cbody { position:absolute; left:0; right:0; top:63.5%; text-align:center; }
+.pg.cover .ctitle { margin:.2em 0 0; font: 400 4.6em/1 var(--script); letter-spacing:.14em; text-indent:.14em; color:#f7ecd1; text-shadow: 0 .06em .35em rgba(0, 0, 0, .45); }
+.pg.cover .csub { margin:1em 0 0; font: 1.05em/1.6 var(--kai); letter-spacing:.34em; text-indent:.34em; color:#e4cfa4; }
+.pg.cover .cseal { position:absolute; left:50%; bottom:6.5%; transform: translateX(-50%); font-size: 1.25em; }
+
+/* 扉页 */
+.pg.titlepage .frame { position:absolute; inset:6.5%; border:.1em solid rgba(150, 100, 45, .5); }
+.pg.titlepage .frame::after { content:""; position:absolute; inset:.45em; border:.06em solid rgba(150, 100, 45, .3); }
+.pg.titlepage .tcenter { position:absolute; left:0; right:0; top:50%; transform: translateY(-56%); text-align:center; }
+.pg.titlepage .big { margin:.25em 0 .1em; font-size: 5.2em; letter-spacing:.16em; text-indent:.16em; }
+.pg.titlepage .lead { margin:.9em 0 1.7em; font: 1.2em/1.8 var(--kai); letter-spacing:.22em; text-indent:.22em; color:#6b5c4a; }
+.pg.titlepage .tfoot { position:absolute; left:0; right:0; bottom:11%; margin:0; text-align:center; font: italic .78em/1.4 Georgia, "Times New Roman", serif; letter-spacing:.3em; color:#9a8462; }
+
+/* 目录 */
+.pg.contents .circle { position:absolute; left:50%; top:22%; width:42%; aspect-ratio:1; margin-left:-21%; border-radius:50%; overflow:hidden; box-shadow: 0 1em 2.4em rgba(70, 40, 10, .28); }
+.pg .toc { position:absolute; left:9.5%; right:9.5%; top:55.5%; margin:0; padding:0; list-style:none; }
+.pg .toc li { position:relative; padding:.46em 0 .36em 2.3em; border-top:1px solid rgba(120, 85, 40, .16); }
+.pg .toc li:first-child { border-top:0; }
+.pg .toc i { position:absolute; left:.05em; top:.62em; font: 1.3em/1.4 var(--script); color: var(--seal); }
+.pg .toc b { display:block; font: 500 1.2em/1.55 var(--serif); letter-spacing:.06em; color:#2b2622; }
+.pg .toc small { display:block; font: .95em/1.6 var(--sans); color:#7b6c5a; letter-spacing:.03em; }
+
+/* 关于我 */
+.ph { position:relative; overflow:hidden; border-radius:.25em; box-shadow: 0 1em 2.2em rgba(70, 40, 10, .2); }
+.ph-top { position:absolute; left:0; right:0; top:0; height:46%; border-radius:0; box-shadow:none; }
+.ph-band { position:absolute; left:0; right:0; top:0; height:39%; border-radius:0; box-shadow:none; }
+.ph-band.tall { height:41%; }
+.pad.low { padding-top: calc(var(--ph) * .50); }
+.pg .name { margin:.1em 0 .2em; font: 400 4.1em/1 var(--script); letter-spacing:.14em; color:#241f1b; }
+.pg .facts { margin:0 0 .8em; }
+.pg .facts > div { display:flex; align-items:center; padding:.42em 0; border-top:1px solid rgba(120, 85, 40, .16); }
+.pg .facts dt { flex:none; width:5.3em; font: .98em/1.6 var(--sans); color:#8a7a64; letter-spacing:.12em; }
+.pg .facts dd { margin:0; font: 1.25em/1.6 var(--serif); color:#2b2622; letter-spacing:.03em; }
+.pg .mail { font-family: Georgia, "Times New Roman", var(--serif); letter-spacing:.02em; }
+.pg .tag { display:inline-block; margin-right:.45em; padding:.06em .85em .08em; border:1px solid rgba(170, 105, 55, .55); border-radius:2em; font-size:.98em; color:#8a4f22; letter-spacing:.1em; }
+
+/* 章节页（整页照片） */
+.bleed { position:absolute; inset:0; object-fit:cover; }
+.veil { position:absolute; inset:0; background: linear-gradient(180deg, rgba(18, 28, 36, .02) 0%, rgba(18, 28, 36, .22) 46%, rgba(18, 28, 36, .78) 100%); }
+.veil.soft { background: linear-gradient(180deg, rgba(18, 28, 36, 0), rgba(18, 28, 36, .34)); }
+.pad.over { display:flex; flex-direction:column; justify-content:flex-end; padding-bottom:12%; }
+.pg .idx { list-style:none; margin:1.1em 0 0; padding:0; }
+.pg .idx li { font: 1.2em/2 var(--serif); color:#f7f0e3; letter-spacing:.1em; text-shadow:0 1px 8px rgba(0, 0, 0, .55); }
+.pg .idx i { display:inline-block; width:2.6em; font: italic 1em Georgia, "Times New Roman", serif; color:#f0b98a; }
+
+/* 01 / 02 / 03 三页 */
+.pg .head { display:flex; align-items:baseline; justify-content:space-between; }
+.pg .num { font: italic 3.3em/1 Georgia, "Times New Roman", serif; color: var(--seal); letter-spacing:-.02em; }
+.pg .story .ph { height:33%; margin:.35em 0 1em; }
+.pg .endtags { position:absolute; left:9.5%; right:9.5%; bottom:7%; margin:0; line-height:1.9; }
+.pg .endtags span { display:inline-block; margin:0 .5em .35em 0; padding:.14em 1em; border-radius:.25em; background: rgba(181, 65, 44, .09); color:#8c3f2a; font: .98em/1.7 var(--serif); letter-spacing:.14em; }
+.pg .award { display:flex; align-items:center; margin:1em 0 0; padding:.85em 1.1em .85em .9em; background: rgba(181, 65, 44, .08); border-left:.3em solid var(--seal); }
+.pg .award b { margin-right:1em; font: 400 2.7em/1 var(--script); color: var(--seal); letter-spacing:.05em; }
+.pg .award span { font: 1.1em/1.6 var(--serif); color:#5a4634; letter-spacing:.08em; }
+
+/* 叁 · 生活里的我 */
+.pg .quote { margin:.35em 0 1.2em; font: 1.5em/1.9 var(--kai); color:#6a3f22; letter-spacing:.06em; }
+.pg .chips { margin:0; line-height:1; }
+.pg .chips span { display:inline-block; margin:0 .55em .7em 0; padding:.42em 1em; border:1px solid rgba(120, 85, 40, .38); border-radius:2em; background:#fffdf6; font: 1.15em/1.5 var(--serif); color:#3d3630; letter-spacing:.06em; }
+.pg .chips .c2 { font-size:1.28em; padding:.4em 1.15em; color:#8c3f2a; border-color: rgba(181, 65, 44, .5); }
+.pg .chips .c3 { font-size:1.5em; padding:.36em 1.2em; font-family: var(--script); color:#2f2a26; }
+.pg .chips .c0 { border:0; background:none; font: 1.2em/1.6 var(--kai); color:#8a7a64; }
+
+/* 喜欢的 / 不喜欢的 */
+.pg.likes .ph-col { position:absolute; left:0; top:0; width:40%; height:100%; }
+.pg.likes .body { position:absolute; left:40%; right:0; top:0; bottom:0; padding:9% 8.5% 8% 8%; }
+.pg.likes .sm { font-size:2.2em; }
+.pg .like { list-style:none; margin:.2em 0 .9em; padding:0; }
+.pg .like li { position:relative; padding-left:2em; margin:.36em 0; font: 1.12em/1.6 var(--serif); color:#3b342d; letter-spacing:.02em; }
+.pg .like i { position:absolute; left:0; top:.08em; width:1.5em; height:1.5em; border-radius:50%; background: var(--seal); color:#fff2df; font: normal .86em/1.5em var(--kai); text-align:center; }
+.pg .sub { margin:.9em 0 .15em; font: 400 1.9em/1.3 var(--script); color:#4a4038; letter-spacing:.08em; }
+
+/* 肆 · 正在做 */
+.pg.now .pad.band { padding-top: calc(var(--ph) * .475); }
+.pg .plan { list-style:none; margin:.2em 0 .9em; padding:0; }
+.pg .plan li { display:flex; align-items:baseline; padding:.62em 0; border-top:1px solid rgba(120, 85, 40, .16); }
+.pg .plan li:last-child { border-bottom:1px solid rgba(120, 85, 40, .16); }
+.pg .plan i { flex:none; width:6.4em; font: .98em/1.6 var(--sans); font-style:normal; color:#8a7a64; letter-spacing:.14em; }
+.pg .plan b { font: 400 2em/1.3 var(--kai); color:#2b2622; letter-spacing:.06em; }
+
+/* 谢谢 */
+.pg.thanks .card { position:absolute; left:12%; right:12%; top:30%; padding:2.2em 1.2em 2.2em; background: rgba(253, 248, 236, .95); text-align:center; box-shadow: 0 1.6em 3.8em rgba(30, 15, 0, .5); }
+.pg.thanks .script { margin:.35em 0 .45em; font-size:2.9em; }
+.pg.thanks .mail { margin:0 0 1.5em; font: 1.25em/1.6 Georgia, "Times New Roman", var(--serif); color:#6a4a2c; letter-spacing:.02em; }
+
+/* 我的故事未完待续（最后一页，整页照片，文字压在中间） */
+.pg.ending .veil { background: radial-gradient(ellipse 70% 46% at 50% 50%, rgba(16, 26, 34, .74), rgba(16, 26, 34, .34) 62%, rgba(16, 26, 34, .06)); }
+.pg.ending .endcard { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%); text-align: center; }
+.pg.ending .endcard .big { margin: .3em 0 .55em; font-size: 3.5em; line-height: 1.32; letter-spacing: .14em; text-indent: .14em; }
+.pg.ending .endseal { font-size: 1.3em; }
